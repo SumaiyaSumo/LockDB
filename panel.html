@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LockDB | Transaction lab</title>
+<style>
+body { background:#091421; color:#e4eefb; font:15px/1.55 system-ui;
+       max-width:1150px; margin:30px auto; padding:0 18px }
+h1 { font-size:34px; margin:0 }
+h2 { font-size:18px; margin-top:0 }
+b, small { color:#68e6c9 }
+p { color:#a8bbd4 }
+section { background:#132237; padding:20px; border:1px solid #293d56;
+          border-radius:14px; margin:14px 0; overflow:auto }
+button, input, select { font:inherit; color:inherit; background:#213957;
+          border:1px solid #395373; padding:9px; border-radius:7px; margin:4px }
+button { cursor:pointer }
+button:hover { border-color:#71ecd3 }
+button:first-of-type { background:#67e4c6; color:#112332; font-weight:bold }
+input { width:75px }
+#balances, #metrics { display:flex; flex-wrap:wrap; gap:9px }
+article { background:#20334c; border-radius:8px; padding:10px; flex:1 }
+strong { display:block; font:22px monospace }
+td, th { padding:8px; text-align:left; border-bottom:1px solid #31445a }
+table { width:100% }
+pre { line-height:1.75; white-space:pre-wrap }
+</style>
+<small>TRANSACTION LAB / LOCAL DATABASE</small>
+<h1>LockDB</h1>
+<section>
+<h2>Persistent accounts</h2>
+<div id="balances"></div>
+<p>These balances persist across restarts. Experiments use disposable accounts.</p>
+<label>From <input id="source" type="number" min="0" max="7" value="0"></label>
+<label>To <input id="target" type="number" min="0" max="7" value="1"></label>
+<label>Units <input id="amount" type="number" min="1" value="125"></label>
+<button data-action="transfer">Transfer</button>
+<button data-action="checkpoint">Checkpoint</button>
+<button data-action="status">View ledger</button>
+</section>
+<section>
+<h2>Experiments</h2>
+<label>Victim selection <select id="policy"><option>Adaptive</option>
+<option>Newest</option></select></label>
+<button data-action="cycle">Force deadlock</button>
+<button data-action="crash">Crash & recover</button>
+<button data-action="benchmark">Compare 4 policies</button>
+<p>Follow the lock trace to see which worker retries. The benchmark runs 50 transfers
+per case with 2, 4 and 8 workers. Only the deadlock demo forces a cycle.</p>
+</section>
+<section>
+<h2 id="status">Results</h2>
+<div id="metrics"></div>
+<div id="rows"></div>
+<pre id="events"></pre>
+</section>
+<script>
+const get = id => document.getElementById(id);
+const buttons = document.querySelectorAll('button');
+
+function cards(id, values) {
+  get(id).replaceChildren();
+  for (const [key, value] of Object.entries(values)) {
+    const card = document.createElement('article');
+    card.textContent = id === 'balances' ? 'Account ' + key : key;
+    const number = document.createElement('strong');
+    number.textContent = value;
+    card.append(number);
+    get(id).append(card);
+  }
+}
+
+async function run(action, title) {
+  buttons.forEach(button => button.disabled = true);
+  get('status').textContent = 'Running…';
+  get('events').textContent = '';
+  get('rows').replaceChildren();
+  cards('metrics', {});
+  try {
+    const request = {action};
+    for (const field of ['source', 'target', 'amount', 'policy']) {
+      request[field] = get(field).value;
+    }
+    const response = await fetch('/run', {
+      method: 'POST',
+      headers: {'X-Lab': 'SESSION_TOKEN'},
+      body: JSON.stringify(request)
+    });
+    const data = await response.json();
+    if (data.error) throw new Error(data.error);
+    if (data.balances) cards('balances', data.balances);
+    if (data.metrics) cards('metrics', data.metrics);
+    if (data.rows) {
+      const table = document.createElement('table');
+      const rows = [Object.keys(data.rows[0]), ...data.rows.map(Object.values)];
+      for (const values of rows) {
+        const row = table.insertRow();
+        for (const value of values) row.insertCell().textContent = value;
+      }
+      get('rows').append(table);
+      get('rows').append('Trace below is from a separate forced deadlock and crash test.');
+    }
+    get('events').textContent = data.events.join('\n');
+    get('status').textContent = title + ' · complete';
+  } catch (error) {
+    get('status').textContent = error.message;
+  } finally {
+    buttons.forEach(button => button.disabled = false);
+  }
+}
+
+for (const button of buttons) {
+  button.onclick = () => run(button.dataset.action, button.textContent);
+}
+run('status', 'Ledger');
+</script>
+</html>
